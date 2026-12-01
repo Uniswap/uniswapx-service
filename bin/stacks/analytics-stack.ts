@@ -28,6 +28,13 @@ export function postedOrdersDirectStreamName(stage: STAGE): string {
   return `${SERVICE_NAME}-${stage}-PostedOrdersDirect`
 }
 
+// The backend monorepo's uniswapx service puts fill and cancel records straight onto this stream
+// for the chains whose tracking it owns. Its name is fixed so the IAM stack can name and grant it
+// without a reference to this stack, as it does for the posted-orders stream.
+export function fillsDirectStreamName(stage: STAGE): string {
+  return `${SERVICE_NAME}-${stage}-FillsDirect`
+}
+
 export interface AnalyticsStackProps extends cdk.NestedStackProps {
   stage: STAGE
   checkStatusFunction: aws_lambda.Function
@@ -35,9 +42,11 @@ export interface AnalyticsStackProps extends cdk.NestedStackProps {
 
 /**
  * S3 feeds of posted orders and terminal order states for Data Eng, one bucket each. The post
- * Lambdas put posted-order records straight onto a stream. Terminal states still come from logs:
- * a same-account subscription filter on the check-order-status log group delivers matching lines
- * through Firehose, where a processor unwraps the CloudWatch envelope down to the record.
+ * Lambdas put posted-order records straight onto a stream. Legacy's terminal states still come
+ * from logs: a same-account subscription filter on the check-order-status log group delivers
+ * matching lines through Firehose, where a processor unwraps the CloudWatch envelope down to the
+ * record. A second, direct stream into the same fills bucket takes the same records from the
+ * backend monorepo's tracker, which has no log group here to subscribe to.
  */
 export class AnalyticsStack extends cdk.NestedStack {
   public readonly postedOrdersBucket: aws_s3.Bucket
@@ -74,6 +83,7 @@ export class AnalyticsStack extends cdk.NestedStack {
       this.postedOrdersBucket,
       stage
     )
+    this.createDirectStream('FillsDirectStream', fillsDirectStreamName(stage), this.fillsBucket, stage)
 
     const subscriptionRole = new aws_iam.Role(this, 'LogsToFirehoseRole', {
       assumedBy: new aws_iam.ServicePrincipal('logs.amazonaws.com'),

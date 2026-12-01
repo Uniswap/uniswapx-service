@@ -5,6 +5,7 @@ import {
   analyticsBucketName,
   AnalyticsStack,
   DATA_ENG_LOADER_PRINCIPAL_ARN,
+  fillsDirectStreamName,
   postedOrdersDirectStreamName,
 } from '../../../bin/stacks/analytics-stack'
 import { STAGE } from '../../../lib/util/stage'
@@ -49,12 +50,19 @@ describe('AnalyticsStack', () => {
     }
   })
 
-  const streams = Object.values(template.findResources('AWS::KinesisFirehose::DeliveryStream'))
+  const streamsById = template.findResources('AWS::KinesisFirehose::DeliveryStream')
+  const streams = Object.values(streamsById)
   const logStreams = streams.filter((s) => s.Properties.DeliveryStreamName === undefined)
   const directStream = streams.find((s) => s.Properties.DeliveryStreamName === postedOrdersDirectStreamName(STAGE.PROD))
+  const fillsDirectStream = streams.find((s) => s.Properties.DeliveryStreamName === fillsDirectStreamName(STAGE.PROD))
+  const bucketNameOf = (stream: typeof streams[number] | undefined): string | undefined => {
+    if (!stream) return undefined
+    const [bucketId] = stream.Properties.ExtendedS3DestinationConfiguration.BucketARN['Fn::GetAtt']
+    return template.toJSON().Resources[bucketId].Properties.BucketName
+  }
 
   it('delivers to S3 with the same buffering and layout as the previous cross-account streams', () => {
-    template.resourceCountIs('AWS::KinesisFirehose::DeliveryStream', 2)
+    template.resourceCountIs('AWS::KinesisFirehose::DeliveryStream', 3)
     for (const stream of streams) {
       const s3 = stream.Properties.ExtendedS3DestinationConfiguration
       expect(s3.BufferingHints).toEqual({ IntervalInSeconds: 300, SizeInMBs: 5 })
@@ -82,10 +90,19 @@ describe('AnalyticsStack', () => {
     expect(directStream?.Properties.DeliveryStreamType).toEqual('DirectPut')
     expect(s3.ProcessingConfiguration).toBeUndefined()
     expect(s3.CloudWatchLoggingOptions.Enabled).toBe(true)
-    const [bucketId] = s3.BucketARN['Fn::GetAtt']
-    expect(template.toJSON().Resources[bucketId].Properties.BucketName).toEqual(
-      analyticsBucketName(STAGE.PROD, 'posted-orders')
-    )
+    expect(bucketNameOf(directStream)).toEqual(analyticsBucketName(STAGE.PROD, 'posted-orders'))
+  })
+
+  it('adds a named direct-put stream into the existing fills bucket, with no processor', () => {
+    expect(fillsDirectStreamName(STAGE.PROD)).toEqual('GoudaService-prod-FillsDirect')
+    expect(fillsDirectStreamName(STAGE.BETA)).toEqual('GoudaService-beta-FillsDirect')
+    const s3 = fillsDirectStream?.Properties.ExtendedS3DestinationConfiguration
+    expect(fillsDirectStream?.Properties.DeliveryStreamType).toEqual('DirectPut')
+    expect(s3.ProcessingConfiguration).toBeUndefined()
+    expect(s3.CloudWatchLoggingOptions.Enabled).toBe(true)
+    // The bucket the log-fed stream already writes to: no third bucket (counted above).
+    expect(bucketNameOf(fillsDirectStream)).toEqual(analyticsBucketName(STAGE.PROD, 'fills'))
+    expect(bucketNameOf(logStreams[0])).toEqual(analyticsBucketName(STAGE.PROD, 'fills'))
   })
 
   it('subscribes only the check-order-status log group: posted orders no longer come from logs', () => {
@@ -99,6 +116,8 @@ describe('AnalyticsStack', () => {
       const [logicalId, attr] = filter.Properties.DestinationArn['Fn::GetAtt']
       expect(logicalId).toMatch(/Stream/)
       expect(attr).toEqual('Arn')
+      // Still the log-fed stream with the processor, not the direct one beside it.
+      expect(streamsById[logicalId]).toBe(logStreams[0])
     }
   })
 

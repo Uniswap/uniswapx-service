@@ -62,10 +62,12 @@ For tests:
   `JSON.stringify(record)` plus a newline; a failed put is dropped and counted (`PostedOrderAnalyticsDropped`). The
   record's keys and key order are the file's bytes, so keep them as they are.
 - `uniswapx-service-<stage>-analytics-fills` — `orderInfo` of `logFillInfo` / `logCancelled` lines
-  (`{ $.orderInfo.orderStatus = "filled" || "cancelled" }` on the check-order-status log group).
+  (`{ $.orderInfo.orderStatus = "filled" || "cancelled" }` on the check-order-status log group). The bucket has a
+  second stream, `GoudaService-<stage>-FillsDirect`, with no processor: the backend monorepo's tracker puts the
+  same records on it, through `uniswapx-orders-write-<stage>`, for the chains whose tracking it owns.
 
-Both streams buffer 5 MB / 300 s, uncompressed, under the default `YYYY/MM/DD/HH/` prefix. The fills feed is
-a same-account subscription filter → Firehose → `lib/handlers/analytics-firehose-processor` (unwraps the
+All three streams buffer 5 MB / 300 s, uncompressed, under the default `YYYY/MM/DD/HH/` prefix. Legacy's fills feed
+is a same-account subscription filter → Firehose → `lib/handlers/analytics-firehose-processor` (unwraps the
 CloudWatch envelope) → S3. Only prod is read; the
 loader is IAM user `bq-load-sa` (acct 867401673276), granted by bucket policy. The emitted record is the
 schema of record: adding a column means emitting it here and adding a field to the Data Eng load YAML.
