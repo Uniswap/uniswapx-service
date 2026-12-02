@@ -5,7 +5,7 @@ import { Construct } from 'constructs'
 import { CHAIN_OWNERS_KEY, chainOwnersBucketName } from '../../lib/chain-owners/location'
 import { BETA_WEBHOOK_CONFIG_KEY, PRODUCTION_WEBHOOK_CONFIG_KEY, WEBHOOK_CONFIG_BUCKET } from '../../lib/util/constants'
 import { STAGE } from '../../lib/util/stage'
-import { postedOrdersDirectStreamName } from './analytics-stack'
+import { fillsDirectStreamName, postedOrdersDirectStreamName } from './analytics-stack'
 
 /**
  * Backend monorepo accounts allowed to assume the cross-account roles, per gouda stage.
@@ -84,6 +84,12 @@ export const WEBHOOK_LIST_READ_ACTIONS = ['s3:GetObject'] as const
 // needs a role in this account. The backend's analytics writer sends batches, hence both actions.
 export const POSTED_ORDERS_PUT_ACTIONS = ['firehose:PutRecord', 'firehose:PutRecordBatch'] as const
 
+// The new status tracker puts each fill and cancel analytics record on the fills bucket's direct
+// stream (analytics-stack.ts): legacy's own records reach that bucket from its tracker's logs,
+// which stop carrying a chain's orders once the chain's tracking moves. Same writer, same reason
+// for a role in this account, same two actions.
+export const FILLS_PUT_ACTIONS = ['firehose:PutRecord', 'firehose:PutRecordBatch'] as const
+
 /**
  * The webhook list object a stage's post and notification Lambdas read (post-order/lambda.ts and
  * order-notification/injector.ts build the same bucket and key). The bucket was made by hand, one
@@ -109,13 +115,14 @@ export interface IamStackProps extends cdk.NestedStackProps {
  * Cross-account IAM roles for the UniswapX service being built in the backend monorepo
  * (ECO-861). Created for beta and prod only (see BACKEND_ACCOUNTS). Two roles, scoped to the
  * order service's three tables, its tracking state machines, the chain owner file, and for the
- * write role the two other things a post touches (the webhook list and the posted-orders stream):
+ * write role the two other things a post touches (the webhook list and the posted-orders stream)
+ * and the stream a tracked order's fill or cancel record goes to:
  *
  * - `uniswapx-shadow-read-<stage>`: read Orders, LimitOrders (with indexes and streams) and
  *   Nonces, and the owner file
  * - `uniswapx-orders-write-<stage>`: conditional writes to the three tables + the reads needed to
  *   make them, starting a tracking run, the owner file, reading the webhook list, and putting
- *   posted-order analytics records
+ *   posted-order and fill analytics records
  *
  * This arrangement is transitional: it exists so posting and status tracking can move to the
  * monorepo one chain at a time before the tables do. It goes away with the DynamoDB migration.
@@ -168,12 +175,11 @@ export class IamStack extends cdk.NestedStack {
     ])
 
     const webhookList = webhookListLocation(stage)
-    const postedOrdersStreamArn = cdk.Stack.of(this).formatArn({
-      service: 'firehose',
-      resource: 'deliverystream',
-      // Named, not referenced, as the post Lambdas' own grant is (lambda-stack.ts).
-      resourceName: postedOrdersDirectStreamName(stage),
-    })
+    // Named, not referenced, as the post Lambdas' own grant is (lambda-stack.ts).
+    const streamArn = (resourceName: string) =>
+      cdk.Stack.of(this).formatArn({ service: 'firehose', resource: 'deliverystream', resourceName })
+    const postedOrdersStreamArn = streamArn(postedOrdersDirectStreamName(stage))
+    const fillsStreamArn = streamArn(fillsDirectStreamName(stage))
 
     this.ordersWriteRole = this.createRole('OrdersWrite', stage, 'orders-write', accounts, [
       new aws_iam.PolicyStatement({ actions: [...ORDERS_WRITE_ACTIONS], resources: tableArns }),
@@ -187,6 +193,7 @@ export class IamStack extends cdk.NestedStack {
         conditions: { StringEquals: { 's3:ResourceAccount': account } },
       }),
       new aws_iam.PolicyStatement({ actions: [...POSTED_ORDERS_PUT_ACTIONS], resources: [postedOrdersStreamArn] }),
+      new aws_iam.PolicyStatement({ actions: [...FILLS_PUT_ACTIONS], resources: [fillsStreamArn] }),
     ])
 
     new cdk.CfnOutput(this, 'ShadowReadRoleArn', { value: this.shadowReadRole.roleArn })

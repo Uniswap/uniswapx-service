@@ -5,6 +5,7 @@ import {
   BACKEND_ACCOUNTS,
   BACKEND_ROLE_NAME_PATTERN,
   crossAccountRoleName,
+  FILLS_PUT_ACTIONS,
   IamStack,
   ORDERS_WRITE_ACTIONS,
   OWNER_FILE_READ_ACTIONS,
@@ -103,6 +104,27 @@ function webhookListStatement(statements: Statement[]): Statement {
   return matching[0]
 }
 
+// The write role has two Firehose put statements with the same actions, one per stream.
+function streamPutStatement(statements: Statement[], streamName: string): Statement {
+  const matching = statements.filter(
+    (s) =>
+      actionsOf([s]).includes('firehose:PutRecordBatch') &&
+      JSON.stringify(s.Resource).includes(`:deliverystream/${streamName}"`)
+  )
+  expect(matching).toHaveLength(1)
+  return matching[0]
+}
+
+// This account's stream, by name: the ARN renders as a join on the deploying account and region.
+function expectStreamOnly(statement: Statement, streamName: string) {
+  const resources = resourcesOf(statement)
+  expect(resources).toHaveLength(1)
+  const rendered = JSON.stringify(resources[0])
+  expect(rendered).toContain(':firehose:')
+  expect(rendered).toContain('AWS::AccountId')
+  expect(rendered).toContain(`:deliverystream/${streamName}"`)
+}
+
 describe('IamStack', () => {
   const prod = buildTemplate(STAGE.PROD)
 
@@ -169,9 +191,9 @@ describe('IamStack', () => {
     expectOwnerFileOnly(withAction(statements, 's3:GetObject'))
   })
 
-  it('orders-write: conditional writes on the three tables, starting a tracking run, the owner file, the webhook list and the posted-orders stream', () => {
+  it('orders-write: conditional writes on the three tables, starting a tracking run, the owner file, the webhook list and the posted-orders and fills streams', () => {
     const statements = statementsOf(prod, /OrdersWrite/)
-    expect(statements).toHaveLength(5)
+    expect(statements).toHaveLength(6)
     expect(actionsOf(statements)).toEqual(
       [
         ...ORDERS_WRITE_ACTIONS,
@@ -179,6 +201,7 @@ describe('IamStack', () => {
         ...OWNER_FILE_READ_ACTIONS,
         ...WEBHOOK_LIST_READ_ACTIONS,
         ...POSTED_ORDERS_PUT_ACTIONS,
+        ...FILLS_PUT_ACTIONS,
       ].sort()
     )
     const tableStmt = withAction(statements, 'dynamodb:PutItem')
@@ -218,19 +241,34 @@ describe('IamStack', () => {
       [buildTemplate(STAGE.BETA), 'GoudaService-beta-PostedOrdersDirect'],
     ]
     for (const [template, streamName] of cases) {
-      const statement = withAction(statementsOf(template, /OrdersWrite/), 'firehose:PutRecordBatch')
+      const statement = streamPutStatement(statementsOf(template, /OrdersWrite/), streamName)
       expect(statement.Action).toEqual([...POSTED_ORDERS_PUT_ACTIONS])
-      const resources = resourcesOf(statement)
-      expect(resources).toHaveLength(1)
-      // This account's stream: the ARN renders as a join on the deploying account and region.
-      const rendered = JSON.stringify(resources[0])
-      expect(rendered).toContain(':firehose:')
-      expect(rendered).toContain('AWS::AccountId')
-      expect(rendered).toContain(`:deliverystream/${streamName}"`)
+      expectStreamOnly(statement, streamName)
     }
   })
 
-  it('shadow-read gets neither the webhook list nor the posted-orders stream', () => {
+  it('orders-write puts records only on the fills direct stream of its own stage', () => {
+    const cases: [Template, string][] = [
+      [prod, 'GoudaService-prod-FillsDirect'],
+      [buildTemplate(STAGE.BETA), 'GoudaService-beta-FillsDirect'],
+    ]
+    for (const [template, streamName] of cases) {
+      const statement = streamPutStatement(statementsOf(template, /OrdersWrite/), streamName)
+      expect(statement.Action).toEqual([...FILLS_PUT_ACTIONS])
+      expectStreamOnly(statement, streamName)
+    }
+  })
+
+  it('orders-write reaches the two direct streams and no other: not the log-fed fills stream, no wildcard', () => {
+    const puts = statementsOf(prod, /OrdersWrite/).filter((s) => actionsOf([s]).includes('firehose:PutRecord'))
+    expect(puts).toHaveLength(2)
+    const names = puts
+      .flatMap(resourcesOf)
+      .map((r) => (JSON.stringify(r).match(/:deliverystream\/([^"]*)"/) as RegExpMatchArray)[1])
+    expect(names.sort()).toEqual(['GoudaService-prod-FillsDirect', 'GoudaService-prod-PostedOrdersDirect'])
+  })
+
+  it('shadow-read gets neither the webhook list nor either stream', () => {
     const rendered = JSON.stringify(statementsOf(prod, /ShadowRead/))
     expect(rendered).not.toContain('order-webhook-notification-config')
     expect(rendered).not.toContain('firehose')
@@ -254,7 +292,9 @@ describe('IamStack', () => {
     const actions = actionsOf(all)
     expect(actions.filter((a) => a.startsWith('states:'))).toEqual(['states:StartExecution'])
     expect(new Set(actions.filter((a) => a.startsWith('s3:')))).toEqual(new Set(['s3:GetObject']))
-    expect(actions.filter((a) => a.startsWith('firehose:'))).toEqual(['firehose:PutRecord', 'firehose:PutRecordBatch'])
+    expect(new Set(actions.filter((a) => a.startsWith('firehose:')))).toEqual(
+      new Set(['firehose:PutRecord', 'firehose:PutRecordBatch'])
+    )
     for (const action of actions) {
       expect(action).not.toContain('*')
     }
