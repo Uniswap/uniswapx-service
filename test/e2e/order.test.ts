@@ -11,6 +11,7 @@ import { GetOrdersResponse } from '../../lib/handlers/get-orders/schema/GetOrder
 import { ChainId } from '../../lib/util/chain'
 import * as ERC20_ABI from './abis/erc20.json'
 import { RPC_HEADERS } from '../../lib/util/constants'
+import { isPostingHandedOff, warnPostingHandedOff } from './posting-handed-off'
 const { abi } = ERC20_ABI
 
 dotenv.config()
@@ -34,6 +35,11 @@ if (!process.argv.includes('--runInBand')) {
 // Lifecycle tests post real (dust, unfillable) orders and track them to
 // expiry. Only the beta pipeline gate sets RUN_LIFECYCLE_TESTS=true — see
 // addIntegTests in bin/app.ts for why prod does not.
+//
+// Once the chain owner file hands mainnet's posting to uniswapx, legacy refuses
+// these posts with its handed-off answer (OrderPoster's owner check). Each
+// lifecycle test then warns and returns without its assertions, so the gate
+// doesn't block every legacy deploy; any other refusal still fails.
 const describeLifecycle = process.env.RUN_LIFECYCLE_TESTS === 'true' ? describe : describe.skip
 const itLifecycle = process.env.RUN_LIFECYCLE_TESTS === 'true' ? it : it.skip
 
@@ -297,6 +303,8 @@ describe('order service', () => {
 
   }
 
+  // Resolves 'handed-off' only for legacy's answer to a post on a chain whose
+  // posting the chain owner file hands to uniswapx; any other non-201 throws.
   const submitOrder = async (
     payload: {
       encodedOrder: string
@@ -306,7 +314,7 @@ describe('order service', () => {
       quoteId?: string,
       requestId?: string
     }
-  ): Promise<void> => {
+  ): Promise<'posted' | 'handed-off'> => {
     try {
       const postResponse = await axios({
         method: 'post',
@@ -314,7 +322,12 @@ describe('order service', () => {
         data: payload,
       })
       expect(postResponse.status).toEqual(201)
+      return 'posted'
     } catch (err: any) {
+      if (isPostingHandedOff(payload.chainId, err.response?.status, err.response?.data)) {
+        warnPostingHandedOff(payload.chainId, expect.getState().currentTestName)
+        return 'handed-off'
+      }
       console.log(err.message)
       throw err
     }
@@ -364,11 +377,12 @@ describe('order service', () => {
   ): Promise<{
     order: DutchOrder
     signature: string
+    postingHandedOff: boolean
   }> => {
     const { order, payload } = await buildOrder(swapper, amount, deadlineSeconds, inputToken, outputToken, outputAmount)
 
-    await submitOrder(payload)
-    return { order, signature: payload.signature }
+    const result = await submitOrder(payload)
+    return { order, signature: payload.signature, postingHandedOff: result === 'handed-off' }
   }
 
   // Assert the standing Permit2 allowance is in place. Deliberately read-only:
@@ -410,6 +424,7 @@ describe('order service', () => {
     itLifecycle('2xx', async () => {
       // Dust-funded UNI input so the order verifies to open rather than
       // resolving to insufficient-funds when the tracker quotes it on-chain.
+      // A handed-off answer has already been logged by submitOrder; any other non-201 threw.
       await buildAndSubmitOrder(
         aliceAddress,
         DUST_INPUT_AMOUNT,
@@ -507,7 +522,7 @@ describe('order service', () => {
     const EXPIRY_BUDGET_MS = 90 * 1000
 
     it('erc20 to erc20', async () => {
-      const { order } = await buildAndSubmitOrder(
+      const { order, postingHandedOff } = await buildAndSubmitOrder(
         aliceAddress,
         DUST_INPUT_AMOUNT,
         DEFAULT_DEADLINE_SECONDS,
@@ -515,6 +530,7 @@ describe('order service', () => {
         wethAddress,
         UNFILLABLE_OUTPUT_AMOUNT
       )
+      if (postingHandedOff) return
       expect(await expectOrdersToBeOpen([order.hash()])).toBeTruthy()
       expect(
         await pollOrderStatusUntil(order.hash(), 'expired', DEFAULT_DEADLINE_SECONDS * 1000, EXPIRY_BUDGET_MS)
@@ -522,7 +538,7 @@ describe('order service', () => {
     })
 
     it('erc20 to eth', async () => {
-      const { order } = await buildAndSubmitOrder(
+      const { order, postingHandedOff } = await buildAndSubmitOrder(
         aliceAddress,
         DUST_INPUT_AMOUNT,
         DEFAULT_DEADLINE_SECONDS,
@@ -530,6 +546,7 @@ describe('order service', () => {
         ZERO_ADDRESS,
         UNFILLABLE_OUTPUT_AMOUNT
       )
+      if (postingHandedOff) return
       expect(await expectOrdersToBeOpen([order.hash()])).toBeTruthy()
       expect(
         await pollOrderStatusUntil(order.hash(), 'expired', DEFAULT_DEADLINE_SECONDS * 1000, EXPIRY_BUDGET_MS)
@@ -537,7 +554,7 @@ describe('order service', () => {
     })
 
     it('does not expire order before deadline', async () => {
-      const { order } = await buildAndSubmitOrder(
+      const { order, postingHandedOff } = await buildAndSubmitOrder(
         aliceAddress,
         DUST_INPUT_AMOUNT,
         DEFAULT_DEADLINE_SECONDS,
@@ -545,6 +562,7 @@ describe('order service', () => {
         ZERO_ADDRESS,
         UNFILLABLE_OUTPUT_AMOUNT
       )
+      if (postingHandedOff) return
       expect(await expectOrdersToBeOpen([order.hash()])).toBeTruthy()
       // Negative check: well before the 48s deadline the order must still be
       // open. A single read 15s in is deterministic — expiry cannot have

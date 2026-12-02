@@ -14,7 +14,7 @@ import { Construct } from 'constructs'
 import * as path from 'path'
 import { CHAIN_OWNERS_UNREADABLE_METRIC } from '../../lib/chain-owners/owners'
 import { POSTED_ORDERS_STREAM_ENV } from '../../lib/util/analytics-events'
-import { SUPPORTED_CHAINS } from '../../lib/util/chain'
+import { ChainId, SUPPORTED_CHAINS } from '../../lib/util/chain'
 import { STAGE } from '../../lib/util/stage'
 import { SERVICE_NAME } from '../constants'
 import { AlarmNotifier } from './alerting'
@@ -719,25 +719,29 @@ export class LambdaStack extends cdk.NestedStack {
       notifier.notify(sev3NotificationDlq)
     }
 
-    // Heartbeat: no order tracker has started on any chain for an hour. The step function alarms
-    // are failure-rate alarms with missing data ignored, so they stay OK when nothing starts at all,
-    // which is what a broken state machine ARN or a bad deploy looks like. This alarms on our own
-    // aggregate counter because AWS/States ExecutionsStarted is per state machine, and summing one
-    // per chain exceeds CloudWatch's 10-metric limit for math-expression alarms.
+    // Heartbeat: mainnet's order-status-tracking state machine has started no run for an hour. The
+    // step function alarms are failure-rate alarms with missing data ignored, so they stay OK when
+    // nothing starts at all, which is what a broken state machine ARN or a bad deploy looks like.
     //
-    // Prod only: beta has no steady order flow. In prod the quietest hour of the 14 days to Oct 28
-    // still had 68 successful posts. The counter only covers trackers this service's post path
-    // starts, so it has to go once posting moves to uniswapx chain by chain.
+    // It counts AWS/States ExecutionsStarted on chain 1's state machine, so it counts runs whoever
+    // starts them: this service's post path, or uniswapx's once mainnet's posting moves there (it
+    // keeps starting this state machine while legacy still tracks mainnet). It used to count
+    // OrderTrackerStarted, which only this service's post path emits, so it would have paged an
+    // hour after mainnet's posting moved. One chain because ExecutionsStarted is per state machine
+    // and summing one per chain exceeds CloudWatch's 10-metric limit for math-expression alarms;
+    // mainnet is the busiest chain still tracked here. Retire it when mainnet's tracking moves too.
+    //
+    // Prod only: beta has no steady order flow. In prod the quietest hour on chain 1 of the 14 days
+    // to Dec 2 still had 1,794 runs started.
     if (props.stage === STAGE.PROD) {
       const sev2NoOrderTrackersStarted = new Alarm(this, `${SERVICE_NAME}-SEV2-NoOrderTrackersStarted`, {
         alarmName: `${SERVICE_NAME}-SEV2-NoOrderTrackersStarted`,
         alarmDescription:
-          'No order-status-tracking step function has started on any chain for an hour. Order statuses only resolve through the slower reaper, and step-function fill analytics are not emitted.',
+          'No order-status-tracking step function has started on mainnet for an hour. Order statuses only resolve through the slower reaper, and step-function fill analytics are not emitted.',
         metric: new Metric({
-          namespace: 'Uniswap',
-          metricName: 'OrderTrackerStarted',
-          dimensionsMap: { Service: 'UniswapXService' },
-          unit: cdk.aws_cloudwatch.Unit.COUNT,
+          namespace: 'AWS/States',
+          metricName: 'ExecutionsStarted',
+          dimensionsMap: { StateMachineArn: sfnStack.chainIdToStatusTrackingStateMachineArn[ChainId.MAINNET] },
           statistic: 'sum',
           period: Duration.hours(1),
         }),
