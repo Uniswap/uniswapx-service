@@ -723,16 +723,23 @@ export class LambdaStack extends cdk.NestedStack {
     // step function alarms are failure-rate alarms with missing data ignored, so they stay OK when
     // nothing starts at all, which is what a broken state machine ARN or a bad deploy looks like.
     //
-    // It counts AWS/States ExecutionsStarted on chain 1's state machine, so it counts runs whoever
-    // starts them: this service's post path, or uniswapx's once mainnet's posting moves there (it
-    // keeps starting this state machine while legacy still tracks mainnet). It used to count
-    // OrderTrackerStarted, which only this service's post path emits, so it would have paged an
-    // hour after mainnet's posting moved. One chain because ExecutionsStarted is per state machine
-    // and summing one per chain exceeds CloudWatch's 10-metric limit for math-expression alarms;
-    // mainnet is the busiest chain still tracked here. Retire it when mainnet's tracking moves too.
+    // It counts AWS/States ExecutionsStarted on chain 1's state machine: every run, whoever starts
+    // it. That includes this service's post path, uniswapx's once mainnet's posting moves there (it
+    // keeps starting this state machine while legacy still tracks mainnet), and the tracker's own
+    // restarts (check-order-status starts a fresh run of an open order after ~300 polls, so
+    // long-lived limit orders restart for months). So it proves the state machine is alive and
+    // reachable, not that new orders get trackers: restarts alone keep it OK. The counter it
+    // replaces, OrderTrackerStarted, counted new orders' tracker starts only, but only this
+    // service's post path emits it, so it would have paged an hour after mainnet's posting moved.
+    // After that move, new mainnet orders' tracker starts are watched on uniswapx's side.
+    //
+    // One chain because ExecutionsStarted is per state machine and summing one per chain exceeds
+    // CloudWatch's 10-metric limit for math-expression alarms; mainnet is the busiest chain still
+    // tracked here. Retire it when mainnet's tracking moves too.
     //
     // Prod only: beta has no steady order flow. In prod the quietest hour on chain 1 of the 14 days
-    // to Dec 2 still had 1,794 runs started.
+    // to Dec 2 still had 1,794 runs started, restarts included; new orders on every chain were a
+    // median 142 an hour.
     if (props.stage === STAGE.PROD) {
       const sev2NoOrderTrackersStarted = new Alarm(this, `${SERVICE_NAME}-SEV2-NoOrderTrackersStarted`, {
         alarmName: `${SERVICE_NAME}-SEV2-NoOrderTrackersStarted`,
