@@ -2,14 +2,14 @@ import * as cdk from 'aws-cdk-lib'
 import { Match, Template } from 'aws-cdk-lib/assertions'
 import { PROD_TABLE_CAPACITY } from '../../../bin/config'
 import { LambdaStack } from '../../../bin/stacks/lambda-stack'
-import { SUPPORTED_CHAINS } from '../../../lib/util/chain'
+import { ChainId, SUPPORTED_CHAINS } from '../../../lib/util/chain'
 import { STAGE } from '../../../lib/util/stage'
 
 const INCIDENT_IO_ARN = 'arn:aws:sns:us-east-2:123456789012:incident-io'
 const CHATBOT_ARN = 'arn:aws:sns:us-east-2:123456789012:chatbot'
 
 describe('LambdaStack', () => {
-  const buildTemplate = (stage: STAGE): Template => {
+  const buildStackAndTemplate = (stage: STAGE): { stack: LambdaStack; template: Template } => {
     // An empty bundling-stacks list skips esbuild, which would otherwise bundle every handler.
     const app = new cdk.App({ context: { 'aws:cdk:bundling-stacks': [] } })
     const parent = new cdk.Stack(app, 'TestParent', { env: { account: '123456789012', region: 'us-east-2' } })
@@ -22,8 +22,9 @@ describe('LambdaStack', () => {
       chatbotSNSArn: CHATBOT_ARN,
       incidentIoSNSArn: INCIDENT_IO_ARN,
     })
-    return Template.fromStack(stack)
+    return { stack, template: Template.fromStack(stack) }
   }
+  const buildTemplate = (stage: STAGE): Template => buildStackAndTemplate(stage).template
 
   const postOrderEnv = (t: Template): Record<string, unknown> => {
     const fns = t.findResources('AWS::Lambda::Function')
@@ -79,7 +80,9 @@ describe('LambdaStack', () => {
   it('pages in prod when no order trackers start for an hour, treating missing data as breaching', () => {
     buildTemplate(STAGE.PROD).hasResourceProperties('AWS::CloudWatch::Alarm', {
       AlarmName: 'GoudaService-SEV2-NoOrderTrackersStarted',
-      MetricName: 'OrderTrackerStarted',
+      Namespace: 'AWS/States',
+      MetricName: 'ExecutionsStarted',
+      Statistic: 'Sum',
       Period: 3600,
       Threshold: 1,
       ComparisonOperator: 'LessThanThreshold',
@@ -87,6 +90,26 @@ describe('LambdaStack', () => {
       AlarmActions: Match.arrayWith([INCIDENT_IO_ARN]),
       OKActions: [INCIDENT_IO_ARN],
     })
+  })
+
+  it("counts tracker starts on mainnet's state machine, whoever starts them", () => {
+    // Not the OrderTrackerStarted counter: only this service's post path emits it, and mainnet's
+    // posting moves to uniswapx while its runs still start on this state machine.
+    const { stack, template } = buildStackAndTemplate(STAGE.PROD)
+    const alarms = template.findResources('AWS::CloudWatch::Alarm', {
+      Properties: { AlarmName: 'GoudaService-SEV2-NoOrderTrackersStarted' },
+    })
+    const [alarm] = Object.values(alarms)
+    expect(alarm.Properties.Dimensions).toHaveLength(1)
+    const [dimension] = alarm.Properties.Dimensions
+    expect(dimension.Name).toEqual('StateMachineArn')
+
+    const sfnStack = stack.node.findChild('GoudaServiceSfnStack') as cdk.NestedStack
+    const mainnetStateMachine = sfnStack.node.findChild(`GoudaService-prod-OrderStatusTracking-${ChainId.MAINNET}`)
+    const [nestedStackResource, output] = dimension.Value['Fn::GetAtt']
+    expect(nestedStackResource).toEqual(stack.getLogicalId(sfnStack.nestedStackResource as cdk.CfnElement))
+    // CDK names a nested stack's output after the referenced construct's unique id.
+    expect(output).toEqual(`Outputs.${cdk.Names.uniqueId(mainnetStateMachine)}Arn`)
   })
 
   it('has no tracker heartbeat outside prod', () => {
