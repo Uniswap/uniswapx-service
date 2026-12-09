@@ -137,6 +137,7 @@ export class OffChainUniswapXOrderValidator {
       ({ info: { input } }) => (input.startAmount.gt(input.maxAmount) ? 'Invalid maxAmount < startAmount' : undefined),
       ({ info: { outputs } }) => checkOutputs(outputs, checkV3OutputAmounts),
       ({ info }) => checkOutputOverrides(info.outputs, info.cosignerData.outputOverrides),
+      checkGasAdjustmentDisabled,
       checkHash,
     ]
 
@@ -254,6 +255,22 @@ function checkOutputOverrides(
     ({ startAmount }, i) => !outputOverrides[i].isZero() && outputOverrides[i].lt(startAmount)
   )
   return belowStart ? 'Invalid outputOverride < startAmount' : undefined
+}
+
+/**
+ * Gas adjustment is never used: Dutch_V3 orders are priced with startingBaseFee and every
+ * adjustmentPerGweiBaseFee at 0, so an order that sets any of them settles at amounts its quote
+ * did not price.
+ */
+const checkGasAdjustmentDisabled: Check<CosignedV3DutchOrder> = ({ info }) => {
+  if (!info.startingBaseFee.isZero()) return 'Invalid startingBaseFee: gas adjustment is not supported, must be 0'
+  if (!info.input.adjustmentPerGweiBaseFee.isZero()) {
+    return 'Invalid input adjustmentPerGweiBaseFee: gas adjustment is not supported, must be 0'
+  }
+  if (info.outputs.some(({ adjustmentPerGweiBaseFee }) => !adjustmentPerGweiBaseFee.isZero())) {
+    return 'Invalid output adjustmentPerGweiBaseFee: gas adjustment is not supported, must be 0'
+  }
+  return undefined
 }
 
 function checkCurve(curve: NonlinearDutchDecay): string | undefined {

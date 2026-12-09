@@ -468,6 +468,68 @@ describe('Testing off chain validation', () => {
         errorString: 'Invalid inputOverride > startAmount',
       })
     })
+
+    describe('gas adjustment', () => {
+      // Round-trips through the encoded bytes, as the post route parses a submitted encodedOrder.
+      const buildEncoded = (overrides: Parameters<typeof SDKDutchOrderV3Factory.buildDutchV3Order>[1]) => {
+        const built = SDKDutchOrderV3Factory.buildDutchV3Order(ChainId.ARBITRUM_ONE, {
+          cosigner: COSIGNER,
+          ...overrides,
+        })
+        const order = CosignedV3DutchOrder.parse(built.serialize(), ChainId.ARBITRUM_ONE)
+        order.info.deadline = CURRENT_TIME + ONE_DAY
+        return order
+      }
+
+      it('Should return valid when every gas adjustment field is zero', () => {
+        const order = buildEncoded({
+          startingBaseFee: BigNumber.from(0),
+          input: { adjustmentPerGweiBaseFee: BigNumber.from(0) },
+          outputs: [{ adjustmentPerGweiBaseFee: BigNumber.from(0) }, { adjustmentPerGweiBaseFee: BigNumber.from(0) }],
+          cosignerData: { outputOverrides: [BigNumber.from(0), BigNumber.from(0)] },
+        })
+        expect(order.info.startingBaseFee.isZero()).toBe(true)
+        expect(validationProvider.validate(order)).toEqual({ valid: true })
+      })
+
+      it('Should throw for a non-zero startingBaseFee', () => {
+        const order = buildEncoded({ startingBaseFee: BigNumber.from('20000000000') })
+        expect(order.info.startingBaseFee.toString()).toEqual('20000000000')
+        expect(validationProvider.validate(order)).toEqual({
+          valid: false,
+          errorString: 'Invalid startingBaseFee: gas adjustment is not supported, must be 0',
+        })
+      })
+
+      it('Should throw for a non-zero input adjustmentPerGweiBaseFee', () => {
+        const order = buildEncoded({ input: { adjustmentPerGweiBaseFee: BigNumber.from('5000') } })
+        expect(order.info.input.adjustmentPerGweiBaseFee.toString()).toEqual('5000')
+        expect(validationProvider.validate(order)).toEqual({
+          valid: false,
+          errorString: 'Invalid input adjustmentPerGweiBaseFee: gas adjustment is not supported, must be 0',
+        })
+      })
+
+      it('Should throw for a non-zero output adjustmentPerGweiBaseFee', () => {
+        const order = buildEncoded({ outputs: [{ adjustmentPerGweiBaseFee: BigNumber.from('5000') }] })
+        expect(order.info.outputs[0].adjustmentPerGweiBaseFee.toString()).toEqual('5000')
+        expect(validationProvider.validate(order)).toEqual({
+          valid: false,
+          errorString: 'Invalid output adjustmentPerGweiBaseFee: gas adjustment is not supported, must be 0',
+        })
+      })
+
+      it('Should throw when only a later output has a non-zero adjustmentPerGweiBaseFee', () => {
+        const order = buildEncoded({
+          outputs: [{ adjustmentPerGweiBaseFee: BigNumber.from(0) }, { adjustmentPerGweiBaseFee: BigNumber.from('1') }],
+          cosignerData: { outputOverrides: [BigNumber.from(0), BigNumber.from(0)] },
+        })
+        expect(validationProvider.validate(order)).toEqual({
+          valid: false,
+          errorString: 'Invalid output adjustmentPerGweiBaseFee: gas adjustment is not supported, must be 0',
+        })
+      })
+    })
   })
 
   it('Should throw invalid output curve with mismatched lengths', () => {
@@ -1035,6 +1097,15 @@ describe('Every errorString path', () => {
       mutableInput(order).maxAmount = order.info.input.startAmount.sub(1)
       mutableV3Outputs(order)[0].token = '0xfoo'
       rejects(liveValidator, order, 'Invalid maxAmount < startAmount')
+    })
+
+    it('V3: the outputOverrides before the gas adjustment', () => {
+      const order = SDKDutchOrderV3Factory.buildDutchV3Order(ChainId.ARBITRUM_ONE, {
+        cosigner: COSIGNER,
+        startingBaseFee: BigNumber.from('1'),
+      })
+      order.info.cosignerData.outputOverrides = []
+      rejects(liveValidator, order, 'Invalid outputOverrides length 0: expected 1')
     })
 
     it('priority: the input mps before the outputs', () => {
