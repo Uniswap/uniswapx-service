@@ -32,6 +32,7 @@ export type OffChainOrderValidatorConfig = {
 type Check<O> = (order: O) => string | undefined
 
 const UINT256_LIMIT = BigNumber.from(1).shl(256)
+const ZERO_INPUT_START_ERROR = 'Invalid input startAmount: must be greater than 0'
 const MPS_PER_PRIORITY_FEE_WEI_JOI = Joi.number().min(0)
 
 /**
@@ -120,6 +121,7 @@ export class OffChainUniswapXOrderValidator {
       ...placement<CosignedV2DutchOrder>(OrderType.Dutch_V2, (order) => order.info.cosignerData.decayStartTime),
       ...fields,
       ({ info: { input } }) => checkInputAmount(input.startAmount),
+      ({ info: { input } }) => checkInputStartAboveZero(input.startAmount),
       ({ info: { input } }) => checkInputAmount(input.endAmount),
       ({ info: { outputs } }) => checkOutputs(outputs, checkDutchOutputAmounts),
       ({ info }) => checkOutputOverrides(info.outputs, info.cosignerData.outputOverrides),
@@ -132,6 +134,7 @@ export class OffChainUniswapXOrderValidator {
       ...placement<CosignedV3DutchOrder>(OrderType.Dutch_V3),
       ...fields,
       ({ info: { input } }) => checkInputAmount(input.startAmount),
+      ({ info: { input } }) => checkInputStartAboveZero(input.startAmount),
       ({ info: { input } }) => checkCurve(input.curve),
       ({ info: { input } }) => checkInputAmount(input.maxAmount),
       ({ info: { input } }) => (input.startAmount.gt(input.maxAmount) ? 'Invalid maxAmount < startAmount' : undefined),
@@ -189,6 +192,11 @@ function isValidAddress(value: string): boolean {
 
 function checkInputAmount(amount: BigNumber): string | undefined {
   return isValidUint256(amount) ? undefined : `Invalid input amount: ${amount.toString()}`
+}
+
+// A cosigned Dutch order whose input starts at zero offers nothing when its auction opens
+function checkInputStartAboveZero(startAmount: BigNumber): string | undefined {
+  return startAmount.isZero() ? ZERO_INPUT_START_ERROR : undefined
 }
 
 function checkMpsPerPriorityFeeWei(mpsPerPriorityFeeWei: BigNumber): string | undefined {

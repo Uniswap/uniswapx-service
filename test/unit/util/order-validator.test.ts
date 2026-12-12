@@ -728,6 +728,7 @@ const UINT256_OVERFLOW = BigNumber.from(1).shl(256)
 const NEGATIVE = BigNumber.from(-1)
 const ADDRESS_ERROR = 'ValidationError: VALIDATION ERROR: Invalid address'
 const MPS_ERROR = 'Invalid mpsPerPriorityFeeWei: ValidationError: "value" must be greater than or equal to 0; must >= 0'
+const ZERO_INPUT_START_ERROR = 'Invalid input startAmount: must be greater than 0'
 
 // Every errorString the validator returns, and which one wins when an order is invalid more than one way.
 describe('Every errorString path', () => {
@@ -921,7 +922,83 @@ describe('Every errorString path', () => {
     })
   })
 
+  describe('zero input start', () => {
+    // The factory's V2 order overrides its input, which a lower startAmount would fail on first
+    const buildV2WithoutInputOverride = () => {
+      const order = buildV2()
+      order.info.cosignerData.inputOverride = BigNumber.from(0)
+      return order
+    }
+
+    it('V2 whose input starts at zero and rises', () => {
+      const order = buildV2WithoutInputOverride()
+      mutableInput(order).startAmount = BigNumber.from(0)
+      expect(order.info.input.endAmount.isZero()).toBe(false)
+      rejects(liveValidator, order, ZERO_INPUT_START_ERROR)
+    })
+
+    it('V3 whose input starts at zero', () => {
+      const order = buildV3()
+      mutableInput(order).startAmount = BigNumber.from(0)
+      rejects(liveValidator, order, ZERO_INPUT_START_ERROR)
+    })
+
+    it('V2 and V3 with an input start of one wei pass', () => {
+      const v2 = buildV2WithoutInputOverride()
+      mutableInput(v2).startAmount = BigNumber.from(1)
+      const v3 = buildV3()
+      mutableInput(v3).startAmount = BigNumber.from(1)
+      expect(liveValidator.validate(v2)).toEqual({ valid: true })
+      expect(liveValidator.validate(v3)).toEqual({ valid: true })
+    })
+
+    it('V1 and priority orders are not checked for one', () => {
+      const v1 = SDKDutchOrderFactory.buildDutchOrder()
+      mutableInput(v1).startAmount = BigNumber.from(0)
+      const priority = buildPriority()
+      mutableInput(priority).amount = BigNumber.from(0)
+      expect(liveValidator.validate(v1)).toEqual({ valid: true })
+      expect(liveValidator.validate(priority)).toEqual({ valid: true })
+    })
+  })
+
   describe('first error wins', () => {
+    it('V2: the inputOverride before the zero input start', () => {
+      const order = buildV2()
+      mutableInput(order).startAmount = BigNumber.from(0)
+      rejects(liveValidator, order, 'Invalid inputOverride > startAmount')
+    })
+
+    it('V2: the input token before the zero input start', () => {
+      const order = buildV2()
+      order.info.cosignerData.inputOverride = BigNumber.from(0)
+      mutableInput(order).token = '0xbad'
+      mutableInput(order).startAmount = BigNumber.from(0)
+      rejects(liveValidator, order, `Invalid input token: ${ADDRESS_ERROR}`)
+    })
+
+    it('V3: the input token before the zero input start', () => {
+      const order = buildV3()
+      mutableInput(order).token = '0xbad'
+      mutableInput(order).startAmount = BigNumber.from(0)
+      rejects(liveValidator, order, `Invalid input token: ${ADDRESS_ERROR}`)
+    })
+
+    it('V2: the zero input start before the input endAmount', () => {
+      const order = buildV2()
+      order.info.cosignerData.inputOverride = BigNumber.from(0)
+      mutableInput(order).startAmount = BigNumber.from(0)
+      mutableInput(order).endAmount = UINT256_OVERFLOW
+      rejects(liveValidator, order, ZERO_INPUT_START_ERROR)
+    })
+
+    it('V3: the zero input start before the input curve', () => {
+      const order = buildV3()
+      mutableInput(order).startAmount = BigNumber.from(0)
+      order.info.input.curve.relativeBlocks = [1]
+      rejects(liveValidator, order, ZERO_INPUT_START_ERROR)
+    })
+
     it('V2: the cosigner before the chain', () => {
       const order = buildV2()
       order.info.cosigner = '0x0000000000000000000000000000000000000001'
