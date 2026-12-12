@@ -2,6 +2,7 @@ import {
   CosignedPriorityOrder,
   CosignedV2DutchOrder,
   CosignedV3DutchOrder,
+  CosignedV3DutchOrderInfo,
   DutchOrder,
   DutchOutput,
   NonlinearDutchDecay,
@@ -33,6 +34,7 @@ type Check<O> = (order: O) => string | undefined
 
 const UINT256_LIMIT = BigNumber.from(1).shl(256)
 const ZERO_INPUT_START_ERROR = 'Invalid input startAmount: must be greater than 0'
+const GAS_ADJUSTMENT_ERROR = 'Invalid gas adjustment: startingBaseFee and every adjustmentPerGweiBaseFee must be 0'
 const MPS_PER_PRIORITY_FEE_WEI_JOI = Joi.number().min(0)
 
 /**
@@ -140,6 +142,7 @@ export class OffChainUniswapXOrderValidator {
       ({ info: { input } }) => (input.startAmount.gt(input.maxAmount) ? 'Invalid maxAmount < startAmount' : undefined),
       ({ info: { outputs } }) => checkOutputs(outputs, checkV3OutputAmounts),
       ({ info }) => checkOutputOverrides(info.outputs, info.cosignerData.outputOverrides),
+      ({ info }) => checkNoGasAdjustment(info),
       checkHash,
     ]
 
@@ -197,6 +200,15 @@ function checkInputAmount(amount: BigNumber): string | undefined {
 // A cosigned Dutch order whose input starts at zero offers nothing when its auction opens
 function checkInputStartAboveZero(startAmount: BigNumber): string | undefined {
   return startAmount.isZero() ? ZERO_INPUT_START_ERROR : undefined
+}
+
+// RFQ quotes are priced without a gas adjustment, so a Dutch V3 order must not set one
+function checkNoGasAdjustment({ startingBaseFee, input, outputs }: CosignedV3DutchOrderInfo): string | undefined {
+  const adjusted =
+    !startingBaseFee.isZero() ||
+    !input.adjustmentPerGweiBaseFee.isZero() ||
+    outputs.some(({ adjustmentPerGweiBaseFee }) => !adjustmentPerGweiBaseFee.isZero())
+  return adjusted ? GAS_ADJUSTMENT_ERROR : undefined
 }
 
 function checkMpsPerPriorityFeeWei(mpsPerPriorityFeeWei: BigNumber): string | undefined {

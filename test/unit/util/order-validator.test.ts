@@ -729,6 +729,7 @@ const NEGATIVE = BigNumber.from(-1)
 const ADDRESS_ERROR = 'ValidationError: VALIDATION ERROR: Invalid address'
 const MPS_ERROR = 'Invalid mpsPerPriorityFeeWei: ValidationError: "value" must be greater than or equal to 0; must >= 0'
 const ZERO_INPUT_START_ERROR = 'Invalid input startAmount: must be greater than 0'
+const GAS_ADJUSTMENT_ERROR = 'Invalid gas adjustment: startingBaseFee and every adjustmentPerGweiBaseFee must be 0'
 
 // Every errorString the validator returns, and which one wins when an order is invalid more than one way.
 describe('Every errorString path', () => {
@@ -962,6 +963,37 @@ describe('Every errorString path', () => {
     })
   })
 
+  describe('V3 gas adjustment', () => {
+    const buildV3WithTwoOutputs = () =>
+      SDKDutchOrderV3Factory.buildDutchV3Order(ChainId.ARBITRUM_ONE, {
+        cosigner: COSIGNER,
+        outputs: [{}, {}],
+        cosignerData: { outputOverrides: ['0', '0'] },
+      })
+
+    it('a two output order with no gas adjustment is valid', () => {
+      expect(liveValidator.validate(buildV3WithTwoOutputs())).toEqual({ valid: true })
+    })
+
+    it('a starting base fee alone', () => {
+      const order = buildV3()
+      ;(order.info as Mutable<CosignedV3DutchOrder['info']>).startingBaseFee = BigNumber.from(1)
+      rejects(liveValidator, order, GAS_ADJUSTMENT_ERROR)
+    })
+
+    it('an input that adjusts with the base fee', () => {
+      const order = buildV3()
+      mutableInput(order).adjustmentPerGweiBaseFee = BigNumber.from(1)
+      rejects(liveValidator, order, GAS_ADJUSTMENT_ERROR)
+    })
+
+    it('a second output that alone adjusts with the base fee', () => {
+      const order = buildV3WithTwoOutputs()
+      mutableV3Outputs(order)[1].adjustmentPerGweiBaseFee = BigNumber.from(1)
+      rejects(liveValidator, order, GAS_ADJUSTMENT_ERROR)
+    })
+  })
+
   describe('first error wins', () => {
     it('V2: the inputOverride before the zero input start', () => {
       const order = buildV2()
@@ -997,6 +1029,20 @@ describe('Every errorString path', () => {
       mutableInput(order).startAmount = BigNumber.from(0)
       order.info.input.curve.relativeBlocks = [1]
       rejects(liveValidator, order, ZERO_INPUT_START_ERROR)
+    })
+
+    it('V3: the zero input start before the gas adjustment', () => {
+      const order = buildV3()
+      mutableInput(order).startAmount = BigNumber.from(0)
+      mutableInput(order).adjustmentPerGweiBaseFee = BigNumber.from(1)
+      rejects(liveValidator, order, ZERO_INPUT_START_ERROR)
+    })
+
+    it('V3: the outputOverrides before the gas adjustment', () => {
+      const order = buildV3()
+      order.info.cosignerData.outputOverrides = []
+      mutableInput(order).adjustmentPerGweiBaseFee = BigNumber.from(1)
+      rejects(liveValidator, order, 'Invalid outputOverrides length 0: expected 1')
     })
 
     it('V2: the cosigner before the chain', () => {
