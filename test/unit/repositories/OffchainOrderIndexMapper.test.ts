@@ -100,13 +100,6 @@ describe('OffchainOrderIndexMapper', () => {
       expect(indexMapper.getIndexFromParams(queryParams)).toBeUndefined()
     })
 
-    it('should give pair index', async () => {
-      const queryParams = queryParamsBuilder.withPair().build()
-      expect(indexMapper.getIndexFromParams(queryParams)).toEqual({
-        partitionKey: '0x0000000000000000000000000000000000000000-0x1111111111111111111111111111111111111111-123',
-        index: `${TABLE_KEY.PAIR}`,
-      })
-    })
   })
 
   describe('getRequestedParams', () => {

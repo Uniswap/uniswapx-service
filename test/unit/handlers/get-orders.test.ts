@@ -639,8 +639,8 @@ describe('Testing get orders handler.', () => {
       [{ chainId: 999999 }, 'must be one of'],
       [{ chainId: 'abc' }, 'chainId'],
       [{ orderStatus: 'open,notastatus' }, 'contains an invalid value'],
-      [{ pair: 'has a space' }, 'fails to match the required pattern'],
-      [{ pair: 'x'.repeat(129) }, 'length must be less than or equal to 128'],
+      [{ pair: '0xa-0xb-1' }, 'is no longer supported; query by swapper, filler or orderHash'],
+      [{ chainId: 1, pair: '0xa-0xb-1' }, 'is no longer supported; query by swapper, filler or orderHash'],
       [{ chainId: 1, limit: -1 }, 'must be greater than or equal to 0'],
       [{ chainId: 1, limit: 0.5 }, 'must be an integer'],
       [{ filler: '0x1234' }, 'Invalid address'],
@@ -654,19 +654,5 @@ describe('Testing get orders handler.', () => {
       expect(response.body).toEqual(expect.stringContaining(message))
     })
 
-    it('accepts a well-formed pair', async () => {
-      const handler = new GetOrdersHandler('get-orders', repositoryMock, mock<OrderReader>())
-
-      const response = await handler.handler(
-        {
-          queryStringParameters: {
-            pair: '0x0000000000000000000000000000000000000000-0x1111111111111111111111111111111111111111-1',
-          },
-        } as any,
-        {} as any
-      )
-
-      expect(response.statusCode).toEqual(200)
-    })
   })
 })

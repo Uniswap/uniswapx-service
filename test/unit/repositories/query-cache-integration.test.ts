@@ -334,7 +334,7 @@ describe('GenericOrdersRepository query caching', () => {
     })
   })
 
-  describe('caller-specific filters (filler, swapper, pair)', () => {
+  describe('caller-specific filters (filler, swapper)', () => {
     // Items carry the compound attributes the caller GSIs are keyed on, exactly as DynamoDB
     // stores them; the in-memory filter compares those.
     const withFiller = (order: typeof mockOrder, filler: string) => ({
@@ -461,7 +461,6 @@ describe('GenericOrdersRepository query caching', () => {
       ['filler', { filler: '0xfiller' }],
       ['chainId + filler', { chainId: 1, filler: '0xfiller' }],
       ['swapper', { offerer: '0xofferer' }],
-      ['pair', { pair: '0xa-0xb-1' }],
     ])('reads a %s query from its own GSI, uncached: no small enum partition contains it', async (_name, filters) => {
       const putMetric = jest.spyOn(metrics, 'putMetric')
       const repository = DutchOrdersRepository.create(mockDocumentClient, cache)

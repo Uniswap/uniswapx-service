@@ -88,11 +88,6 @@ export class OffchainOrderIndexMapper {
           index: TABLE_KEY.CHAIN_ID,
         }
 
-      case this.areParamsRequested([GET_QUERY_PARAMS.PAIR], requestedParams):
-        return {
-          partitionKey: queryFilters['pair'] as string,
-          index: TABLE_KEY.PAIR,
-        }
     }
     return undefined
   }
