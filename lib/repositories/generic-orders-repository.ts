@@ -73,7 +73,7 @@ const SMALL_PARTITION_STATUSES: string[] = [ORDER_STATUS.OPEN, ORDER_STATUS.INSU
 // Drops the query params that name a caller rather than an enum value.
 function withoutCallerParams(queryFilters: GetOrdersQueryParams): GetOrdersQueryParams {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { filler, offerer, pair, ...rest } = queryFilters
+  const { filler, offerer, ...rest } = queryFilters
   return rest
 }
 

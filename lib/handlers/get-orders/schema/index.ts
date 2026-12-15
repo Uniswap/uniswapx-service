@@ -5,7 +5,7 @@ import { GetOrderTypeQueryParamEnum } from './GetOrderTypeQueryParamEnum'
 
 // Filters shared by GET /orders and GET /limit-orders. Every value that can end up in a
 // DynamoDB partition key is either enum-checked (chainId against SUPPORTED_CHAINS,
-// orderStatus against ORDER_STATUS) or shape-checked (addresses, pair, hashes), so a caller
+// orderStatus against ORDER_STATUS) or shape-checked (addresses, hashes), so a caller
 // cannot mint arbitrary partition keys -- and the repository only caches partitions built
 // from the enum-checked ones.
 const filterKeys = {
@@ -17,11 +17,16 @@ const filterKeys = {
   swapper: FieldValidator.isValidEthAddress(),
   orderStatus: FieldValidator.isValidOrderStatuses(),
   orderType: FieldValidator.isValidGetQueryParamOrderType(),
-  pair: FieldValidator.isValidPair(),
+  // The pair index lost its writer with the Unimind removal (#709), so the filter matched
+  // nothing created after Sep 2026. Rejected explicitly, not stripped with other unknown
+  // keys, so callers learn the replacement instead of silently getting unfiltered results.
+  pair: Joi.forbidden().error(
+    new Error('"pair" is no longer supported; query by swapper, filler or orderHash and filter tokens client-side.')
+  ),
 }
 
 const requireOneFilter = (schema: Joi.ObjectSchema): Joi.ObjectSchema =>
-  schema.or('orderHash', 'orderHashes', 'chainId', 'orderStatus', 'swapper', 'filler', 'pair').when('.chainId', {
+  schema.or('orderHash', 'orderHashes', 'chainId', 'orderStatus', 'swapper', 'filler').when('.chainId', {
     is: Joi.exist(),
     then: Joi.object({
       swapper: Joi.forbidden().error(new Error('Querying with both swapper and chainId is not currently supported.')),
@@ -98,7 +103,6 @@ export type SharedGetOrdersQueryParams = {
   chainId?: number
   desc?: boolean
   orderType?: GetOrderTypeQueryParamEnum
-  pair?: string
 }
 export type RawGetOrdersQueryParams = SharedGetOrdersQueryParams & {
   orderStatus?: string
@@ -123,5 +127,4 @@ export enum GET_QUERY_PARAMS {
   CHAIN_ID = 'chainId',
   DESC = 'desc',
   ORDER_TYPE = 'orderType',
-  PAIR = 'pair',
 }

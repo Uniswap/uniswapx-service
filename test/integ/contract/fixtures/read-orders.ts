@@ -873,7 +873,7 @@ export const GetOrdersReads = {
       statusCode: 400,
       body: {
         detail:
-          '"value" must contain at least one of [orderHash, orderHashes, chainId, orderStatus, swapper, filler, pair]',
+          '"value" must contain at least one of [orderHash, orderHashes, chainId, orderStatus, swapper, filler]',
         errorCode: 'VALIDATION_ERROR',
       },
     },
@@ -897,7 +897,7 @@ export const GetOrdersReads = {
       statusCode: 400,
       body: {
         detail:
-          '"value" must contain at least one of [orderHash, orderHashes, chainId, orderStatus, swapper, filler, pair]',
+          '"value" must contain at least one of [orderHash, orderHashes, chainId, orderStatus, swapper, filler]',
         errorCode: 'VALIDATION_ERROR',
       },
     },
@@ -934,7 +934,7 @@ export const GetLimitOrdersReads = {
       statusCode: 400,
       body: {
         detail:
-          '"value" must contain at least one of [orderHash, orderHashes, chainId, orderStatus, swapper, filler, pair]',
+          '"value" must contain at least one of [orderHash, orderHashes, chainId, orderStatus, swapper, filler]',
         errorCode: 'VALIDATION_ERROR',
       },
     },

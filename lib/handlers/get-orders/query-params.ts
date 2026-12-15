@@ -24,7 +24,6 @@ export const parseGetQueryParams = (
     requestQueryParams?.orderType && requestQueryParams?.orderType in GetOrderTypeQueryParamEnum
       ? requestQueryParams?.orderType
       : undefined
-  const pair = requestQueryParams?.pair
 
   return {
     limit: limit,
@@ -39,7 +38,6 @@ export const parseGetQueryParams = (
       ...(chainId && { chainId: chainId }),
       ...(desc !== undefined && { desc: desc }),
       ...(orderHashes && { orderHashes: [...new Set(orderHashes)] }),
-      ...(pair && { pair: pair }),
     },
     ...(cursor && { cursor: cursor }),
   }

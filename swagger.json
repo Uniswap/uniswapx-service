@@ -40,9 +40,6 @@
             "$ref": "#/components/parameters/orderTypeParam"
           },
           {
-            "$ref": "#/components/parameters/pairParam"
-          },
-          {
             "$ref": "#/components/parameters/chainIdParam"
           }
         ],
@@ -127,9 +124,6 @@
           },
           {
             "$ref": "#/components/parameters/orderTypeParam"
-          },
-          {
-            "$ref": "#/components/parameters/pairParam"
           },
           {
             "$ref": "#/components/parameters/sortKeyParam"
@@ -281,15 +275,6 @@
         "required": false,
         "schema": {
           "$ref": "#/components/schemas/OrderTypeQuery"
-        }
-      },
-      "pairParam": {
-        "name": "pair",
-        "in": "query",
-        "description": "Filter by token pair, formatted as `<tokenAddress>-<tokenAddress>-<chainId>`.",
-        "required": false,
-        "schema": {
-          "type": "string"
         }
       },
       "sortKeyParam": {

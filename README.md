@@ -39,8 +39,10 @@ filled, cancelled, expired — and most of the machinery here exists to keep tha
 Query semantics worth knowing before you file a bug:
 
 - `GET /orders` requires at least one filter (`orderHash`, `orderHashes`, `chainId`,
-  `orderStatus`, `swapper`, `filler`, `pair`). A bare `?limit=10` is a 400 by design —
+  `orderStatus`, `swapper`, `filler`). A bare `?limit=10` is a 400 by design —
   there are no unbounded scans.
+- `pair` is no longer a supported filter. Its index has had no writer since the Unimind
+  removal (#709, Sep 2026), so it matches nothing created after that.
 - `swapper` cannot be combined with `chainId`.
 - `GET /orders` returns a single page of the newest orders (`createdAt` descending, at most 50).
   `sortKey=createdAt`, `sort=gt(0)` and `desc=true` are accepted (they describe that page) and
