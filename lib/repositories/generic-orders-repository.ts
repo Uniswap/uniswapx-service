@@ -327,7 +327,7 @@ export class GenericOrdersRepository implements BaseOrdersRepository<UniswapXOrd
 
       default: {
         throw new Error(
-          'Invalid query, must query with one of the following params: [orderHash, orderHashes, chainId, orderStatus, swapper, filler, pair]'
+          'Invalid query, must query with one of the following params: [orderHash, orderHashes, chainId, orderStatus, swapper, filler]'
         )
       }
     }

@@ -138,7 +138,7 @@ aws s3api list-object-versions --bucket uniswapx-chain-owners-<account> --prefix
 
 ## Gotchas
 
-- `pair` on order entities (and the `pair-createdAt-all` GSI behind `GET /orders?pair=`) has had no writer since the Unimind quote-metadata path was removed in Sep 2026. Existing rows keep the attribute; new orders never set it.
+- `pair` on order entities has had no writer since the Unimind quote-metadata path was removed in Sep 2026. The `GET /orders?pair=` filter was removed in #778 and now returns an explicit 400. Existing rows keep the attribute and the `pair-createdAt-all` GSI still exists until it is dropped separately.
 
 ## Auto-Update Instructions
 

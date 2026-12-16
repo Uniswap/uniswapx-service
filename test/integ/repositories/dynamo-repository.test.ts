@@ -287,7 +287,7 @@ describe.each(TABLES)('$tableName store', ({ tableName, create, entity, scope, r
 
     it('should return orders for limit', async () => {
       await expect(ordersRepository.getOrders(2, {})).rejects.toThrow(
-        'Invalid query, must query with one of the following params: [orderHash, orderHashes, chainId, orderStatus, swapper, filler, pair]'
+        'Invalid query, must query with one of the following params: [orderHash, orderHashes, chainId, orderStatus, swapper, filler]'
       )
     })
 
